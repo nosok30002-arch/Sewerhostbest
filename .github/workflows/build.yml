@@ -4,9 +4,7 @@ name: Extract ZIP and Build APK
 on:
   workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
 
 permissions:
   contents: read
@@ -19,22 +17,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "17"
 
-      - name: Find and extract ZIP
+      - name: Install unzip
+        run: sudo apt-get update && sudo apt-get install -y unzip
+
+      - name: Extract ZIP
         shell: bash
         run: |
-          set -e
+          set -euo pipefail
 
-          ZIP_FILE=$(find . -maxdepth 2 -type f \
-            -iname "TeaBotManager_Android_GitHub.zip" | head -n 1)
+          ZIP_FILE=$(find . -maxdepth 3 -type f \
+            -iname "TeaBotManager_Android_GitHub.zip" -print -quit)
 
           if [ -z "$ZIP_FILE" ]; then
-            echo "ZIP archive not found!"
+            echo "::error::ZIP archive not found"
             exit 1
           fi
 
@@ -42,22 +43,27 @@ jobs:
           unzip -o "$ZIP_FILE" -d extracted
 
           PROJECT_DIR=$(find extracted -type f \
-            -name settings.gradle -printf '%h\n' | head -n 1)
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -printf '%h\n' | head -n 1)
 
           if [ -z "$PROJECT_DIR" ]; then
-            echo "Android project not found!"
+            echo "::error::Gradle project not found inside ZIP"
+            find extracted -maxdepth 4 -type f
             exit 1
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found project: $PROJECT_DIR"
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          packages: |
-            platform-tools
-            platforms;android-35
-            build-tools;35.0.0
+
+      - name: Install SDK packages
+        run: |
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -65,7 +71,9 @@ jobs:
           gradle-version: "8.9"
 
       - name: Build APK
+        shell: bash
         run: |
+          set -e
           cd "$PROJECT_DIR"
           gradle --no-daemon assembleDebug
 
